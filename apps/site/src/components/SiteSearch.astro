@@ -1,0 +1,126 @@
+---
+// Header search. EmDash ships a LiveSearch component, but it cannot send a locale, so an
+// English page listed Turkish and Indonesian posts. Its endpoint does take one; this is the
+// same field asking for the page's own language and linking straight to the canonical address.
+import type { Locale } from "../utils/locales";
+
+interface Props {
+	locale: Locale;
+	placeholder: string;
+}
+
+const { locale, placeholder } = Astro.props;
+const COPY: Record<Locale, { loading: string; empty: string }> = {
+	tr: { loading: "Aranıyor…", empty: "Sonuç bulunamadı" },
+	en: { loading: "Searching…", empty: "No results found" },
+	fr: { loading: "Recherche…", empty: "Aucun résultat" },
+	id: { loading: "Mencari…", empty: "Tidak ada hasil" },
+};
+const t = COPY[locale];
+---
+
+<site-search class="emdash-live-search site-search" data-locale={locale} data-loading={t.loading} data-empty={t.empty}>
+	<input type="search" class="emdash-live-search-input site-search-input" placeholder={placeholder} aria-label={placeholder} autocomplete="off" />
+	<div class="emdash-live-search-results site-search-results" hidden>
+		<div class="emdash-live-search-loading" role="status"></div>
+		<div class="emdash-live-search-results-list"></div>
+	</div>
+</site-search>
+
+<script>
+	import { contentPath } from "../utils/content-url";
+
+	interface Hit {
+		slug: string | null;
+		locale: string;
+		title?: string;
+		snippet?: string;
+	}
+
+	class SiteSearch extends HTMLElement {
+		private timer?: ReturnType<typeof setTimeout>;
+		private request?: AbortController;
+
+		connectedCallback() {
+			const input = this.querySelector("input")!;
+			const panel = this.querySelector<HTMLElement>(".site-search-results")!;
+			input.addEventListener("input", () => {
+				clearTimeout(this.timer);
+				this.request?.abort();
+				const query = input.value.trim();
+				if (query.length < 2) panel.hidden = true;
+				else this.timer = setTimeout(() => this.search(query), 300);
+			});
+			input.addEventListener("focus", () => {
+				if (input.value.trim().length >= 2) panel.hidden = false;
+			});
+			this.addEventListener("keydown", (event) => {
+				if (event.key === "Escape") {
+					panel.hidden = true;
+					input.blur();
+				} else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+					const links = [...panel.querySelectorAll("a")];
+					if (!links.length) return;
+					event.preventDefault();
+					const step = event.key === "ArrowDown" ? 1 : -1;
+					const at = links.indexOf(document.activeElement as HTMLAnchorElement);
+					links[at < 0 ? (step > 0 ? 0 : links.length - 1) : (at + step + links.length) % links.length].focus();
+				}
+			});
+			document.addEventListener("click", (event) => {
+				if (!this.contains(event.target as Node)) panel.hidden = true;
+			});
+		}
+
+		private async search(query: string) {
+			const { locale = "tr", loading = "", empty = "" } = this.dataset;
+			const status = this.querySelector<HTMLElement>(".emdash-live-search-loading")!;
+			const list = this.querySelector<HTMLElement>(".emdash-live-search-results-list")!;
+			const request = (this.request = new AbortController());
+			list.replaceChildren();
+			status.textContent = loading;
+			status.hidden = false;
+			this.querySelector<HTMLElement>(".site-search-results")!.hidden = false;
+			let hits: Hit[] = [];
+			try {
+				const params = new URLSearchParams({ q: query, limit: "10", collections: "posts,pages", locale });
+				const response = await fetch(`/_emdash/api/search?${params}`, { signal: request.signal });
+				if (!response.ok) throw new Error(`search ${response.status}`);
+				hits = ((await response.json()) as { data?: { items?: Hit[] } }).data?.items ?? [];
+			} catch (error) {
+				if (request.signal.aborted) return;
+				console.error(error);
+			}
+			if (request.signal.aborted) return;
+			status.textContent = empty;
+			status.hidden = hits.length > 0;
+			list.replaceChildren(
+				...hits.map((hit) => {
+					const link = document.createElement("a");
+					link.className = "emdash-live-search-result site-search-result";
+					link.href = contentPath(hit.locale, hit.slug);
+					const title = document.createElement("span");
+					title.className = "emdash-live-search-result-title";
+					title.textContent = hit.title ?? hit.slug;
+					link.appendChild(title);
+					if (hit.snippet) {
+						const snippet = document.createElement("span");
+						snippet.className = "emdash-live-search-result-snippet";
+						// The endpoint escapes the text and leaves only its own <mark> tags.
+						snippet.innerHTML = hit.snippet;
+						link.appendChild(snippet);
+					}
+					return link;
+				}),
+			);
+		}
+	}
+
+	customElements.define("site-search", SiteSearch);
+</script>
+
+<style>
+	.site-search {
+		display: inline-block;
+	}
+</style>

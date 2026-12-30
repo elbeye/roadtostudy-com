@@ -7,7 +7,7 @@ import {
 	EmDashBodyEnd,
 } from "emdash/ui";
 import { createPublicPageContext } from "emdash/page";
-import LiveSearch from "emdash/ui/search";
+import SiteSearch from "../components/SiteSearch.astro";
 import { Font } from "astro:assets";
 import { contentPath } from "../utils/content-url";
 import { resolveBlogSiteIdentity } from "../utils/site-identity";
@@ -338,14 +338,7 @@ const languageLinks = alternates
 				<div class="nav-right">
 					{
 						headerSearch && (
-							<LiveSearch
-								placeholder={searchPlaceholder}
-								class="site-search"
-								inputClass="site-search-input"
-								resultsClass="site-search-results"
-								resultClass="site-search-result"
-								collections={["posts", "pages"]}
-							/>
+							<SiteSearch locale={chromeLocale} placeholder={searchPlaceholder} />
 						)
 					}
 					{
@@ -945,7 +938,7 @@ const languageLinks = alternates
 			}
 
 			/* Search styling */
-			.site-search {
+			:global(.site-search) {
 				position: relative;
 				width: var(--search-input-width);
 				--emdash-search-border-focus: var(--color-accent);
@@ -1256,7 +1249,7 @@ const languageLinks = alternates
 					row-gap: var(--spacing-2);
 				}
 
-				.site-search {
+				:global(.site-search) {
 					grid-column: 1;
 					width: 100%;
 					max-width: none;
