@@ -2,6 +2,7 @@
 import PostCard from "./PostCard.astro";
 import { contentPath } from "../utils/content-url";
 import { getReadingTime } from "../utils/reading-time";
+import { langPath, toLocale } from "../utils/locales";
 
 interface Props {
 	locale: string;
@@ -11,13 +12,12 @@ interface Props {
 	categories: Array<{ href: string; label: string }>;
 	/** Featured guides (already locale-filtered entries). */
 	posts: any[];
-	/** "See all posts" target. */
-	viewAllHref?: string;
 }
 
-const { locale, heading, summary, categories, posts, viewAllHref = "/posts" } = Astro.props;
+const { locale, heading, summary, categories, posts } = Astro.props;
+const viewAllHref = langPath("/posts", toLocale(locale));
 
-// Localized chrome. The search route itself is a single unprefixed /search page.
+// Localized chrome. Search is one unprefixed /search page that takes the language in `lang`.
 const UI: Record<
 	string,
 	{ search: string; searchAria: string; button: string; topics: string; featured: string; all: string }
@@ -65,6 +65,7 @@ const t = UI[locale] ?? UI.en;
 		{summary && <p class="portal-summary">{summary}</p>}
 		<form class="portal-search" action="/search" method="get">
 			<input type="search" name="q" placeholder={t.search} aria-label={t.searchAria} />
+			{locale !== "tr" && <input type="hidden" name="lang" value={locale} />}
 			<button type="submit">{t.button}</button>
 		</form>
 	</section>

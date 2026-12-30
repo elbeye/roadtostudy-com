@@ -5,13 +5,21 @@ import PostCard from "../../components/PostCard.astro";
 import { contentPath } from "../../utils/content-url";
 import { getReadingTime } from "../../utils/reading-time";
 import { DEFAULT_ROBOTS, NOINDEX_ROBOTS } from "../../lib/seo";
+import { isQueryFailure, unavailableResponse } from "../../lib/unavailable";
+import { langPath, toLocale } from "../../utils/locales";
 
-// This route is unprefixed (/posts) — the site default locale is TR, and the
-// vast majority of the migrated corpus is Turkish, so the page is TR-primary
-// chrome. Individual entries may still carry their own locale (mixed-locale
-// corpus), which is why PostCard below is given each entry's own locale
-// rather than a hardcoded "tr".
-const locale = "tr";
+// Bare /posts is the original TR-chrome page listing every locale together (the indexed
+// address, kept as it was). `?lang=en|fr|id` is what the other languages link to: the same
+// list in one language, with chrome to match, and noindex so it adds no duplicate listings.
+const locale = toLocale(Astro.url.searchParams.get("lang"));
+const isFiltered = locale !== "tr";
+const COPY = {
+	tr: { title: "Tüm Yazılar", description: "Tüm blog yazılarına göz atın", latest: "Son {n} yazı", count: "{n} yazı", empty: "Henüz yazı yok.", nav: "Yazı sayfaları", newest: "← En yeniler", older: "Daha eski →" },
+	en: { title: "All Posts", description: "Browse all our guides", latest: "Latest {n} posts", count: "{n} posts", empty: "No posts yet.", nav: "Post pages", newest: "← Newest", older: "Older →" },
+	fr: { title: "Tous les articles", description: "Parcourez tous nos guides", latest: "Les {n} derniers articles", count: "{n} articles", empty: "Aucun article pour le moment.", nav: "Pages d'articles", newest: "← Plus récents", older: "Plus anciens →" },
+	id: { title: "Semua Artikel", description: "Jelajahi semua panduan kami", latest: "{n} artikel terbaru", count: "{n} artikel", empty: "Belum ada artikel.", nav: "Halaman artikel", newest: "← Terbaru", older: "Lebih lama →" },
+}[locale];
+const firstPageHref = langPath("/posts", locale);
 
 // Sort in the database rather than in JS — lets the DB use its index on published_at,
 // which also makes the keyset cursor stable.
@@ -23,15 +31,20 @@ const locale = "tr";
 // the rest of the corpus is still reachable instead of silently truncated.
 const POSTS_PAGE_LIMIT = 24;
 const cursor = Astro.url.searchParams.get("cursor") ?? undefined;
-const { entries: posts, nextCursor, cacheHint } = await getEmDashCollection("posts", {
+const { entries: posts, nextCursor, cacheHint, error } = await getEmDashCollection("posts", {
 	orderBy: { published_at: "desc" },
 	limit: POSTS_PAGE_LIMIT,
 	cursor,
+	...(isFiltered ? { locale } : {}),
 });
+if (isQueryFailure(error)) return unavailableResponse(locale);
 // A garbage or stale cursor yields no entries rather than an error, so the page still
 // renders 200 with the empty state instead of 500ing on a shared link.
-const olderHref = nextCursor ? `/posts?cursor=${encodeURIComponent(nextCursor)}` : null;
+const olderHref = nextCursor
+	? `${firstPageHref}${isFiltered ? "&" : "?"}cursor=${encodeURIComponent(nextCursor)}`
+	: null;
 const isFirstPage = !cursor;
+const isIndexable = isFirstPage && !isFiltered;
 
 if (Astro.cache?.enabled) Astro.cache.set(cacheHint);
 
@@ -50,27 +63,28 @@ const tagsByEntry = await getTermsForEntries(
 // without the cursors themselves competing in the index. No canonical on the tail:
 // pointing it at page 1 would contradict the noindex, and self-canonicalising it
 // would mint one canonical per cursor for no gain.
-const canonical = isFirstPage ? `${Astro.url.origin}/posts` : undefined;
+const canonical = isIndexable ? `${Astro.url.origin}/posts` : undefined;
 ---
 
 <Base
-	title="Tüm Yazılar"
-	description="Tüm blog yazılarına göz atın"
+	title={COPY.title}
+	description={COPY.description}
+	lang={locale}
 	canonical={canonical}
-	manualCanonical={isFirstPage}
-	robots={isFirstPage ? DEFAULT_ROBOTS : NOINDEX_ROBOTS}
+	manualCanonical={isIndexable}
+	robots={isIndexable ? DEFAULT_ROBOTS : NOINDEX_ROBOTS}
 >
 	<div class="posts-page">
 		<header class="page-header">
-			<h1 class="page-title">Tüm Yazılar</h1>
+			<h1 class="page-title">{COPY.title}</h1>
 			<p class="page-description">
-				{isFirstPage ? `Son ${posts.length} yazı` : `${posts.length} yazı`}
+				{(isFirstPage ? COPY.latest : COPY.count).replace("{n}", String(posts.length))}
 			</p>
 		</header>
 
 		{
 			posts.length === 0 ? (
-				<p class="empty">Henüz yazı yok.</p>
+				<p class="empty">{COPY.empty}</p>
 			) : (
 				<div class="posts-grid">
 					{posts.map((post) => (
@@ -91,11 +105,11 @@ const canonical = isFirstPage ? `${Astro.url.origin}/posts` : undefined;
 
 		{
 			(olderHref || !isFirstPage) && (
-				<nav class="posts-pagination" aria-label="Yazı sayfaları">
+				<nav class="posts-pagination" aria-label={COPY.nav}>
 					{/* Keyset pagination only walks forward, so "newer" returns to page 1
 					    rather than stepping back one page. */}
-					{!isFirstPage ? <a href="/posts">← En yeniler</a> : <span class="pagination-spacer" />}
-					{olderHref ? <a href={olderHref}>Daha eski →</a> : <span class="pagination-spacer" />}
+					{!isFirstPage ? <a href={firstPageHref}>{COPY.newest}</a> : <span class="pagination-spacer" />}
+					{olderHref ? <a href={olderHref}>{COPY.older}</a> : <span class="pagination-spacer" />}
 				</nav>
 			)
 		}

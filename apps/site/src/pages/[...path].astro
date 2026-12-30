@@ -20,6 +20,10 @@ import { resolveBlogSiteIdentity } from "../utils/site-identity";
 import { rewriteSourceHost } from "../utils/source-host";
 import { resolveCollectionSlugPath } from "../lib/collection-url";
 import { getEntryCategory } from "../lib/entry-category";
+import { isQueryFailure, unavailableResponse } from "../lib/unavailable";
+import { countTermPosts } from "../lib/light-queries";
+import { slugCandidates } from "../lib/request-path";
+import { repairBodyLinks } from "../lib/body-links";
 // Rank Math's indexable robots directive. Shared with the hand-built routes (the
 // unprefixed home, /posts, /search) so all four can't drift apart — see src/lib/seo.ts.
 import { DEFAULT_ROBOTS } from "../lib/seo";
@@ -69,6 +73,14 @@ const UI_COPY: Record<
 	en: { updated: "Updated", minRead: "min read", related: "Related posts", category: "Category", tag: "Tag", postOne: "post", postMany: "posts", pageOf: "Page {current} of {total}", newer: "← Newer", older: "Older →" },
 	fr: { updated: "Mis à jour le", minRead: "min de lecture", related: "Articles similaires", category: "Catégorie", tag: "Étiquette", postOne: "article", postMany: "articles", pageOf: "Page {current} sur {total}", newer: "← Plus récents", older: "Plus anciens →" },
 	id: { updated: "Diperbarui", minRead: "menit baca", related: "Artikel terkait", category: "Kategori", tag: "Tag", postOne: "artikel", postMany: "artikel", pageOf: "Halaman {current} dari {total}", newer: "← Lebih baru", older: "Lebih lama →" },
+};
+// Archive head strings. The source site's archive heads were never captured, so there is
+// nothing to keep in parity here; {label} is the term name, {n} the page number.
+const ARCHIVE_COPY: Record<string, { category: [string, string]; tag: [string, string]; page: string }> = {
+	tr: { category: ["{label} Yazıları", "{label} kategorisindeki tüm yazılar"], tag: ['"{label}" etiketli yazılar', '"{label}" etiketli tüm yazılar'], page: "Sayfa {n}" },
+	en: { category: ["{label} posts", "All posts in {label}"], tag: ['Posts tagged "{label}"', "All posts tagged with {label}"], page: "Page {n}" },
+	fr: { category: ["{label} : tous les articles", "Tous les articles de la catégorie {label}"], tag: ["Articles sur {label}", "Tous les articles avec l'étiquette {label}"], page: "Page {n}" },
+	id: { category: ["Artikel {label}", "Semua artikel dalam kategori {label}"], tag: ["Artikel bertag {label}", "Semua artikel dengan tag {label}"], page: "Halaman {n}" },
 };
 // BCP 47 tags for visible date formatting (tr → "12 Temmuz 2026" etc.).
 const DATE_LOCALE: Record<string, string> = { tr: "tr-TR", en: "en-US", fr: "fr-FR", id: "id-ID" };
@@ -140,14 +152,19 @@ if (segments.length === 0) {
 	// by index.astro, so only locale-prefixed homes reach the catch-all. The home is
 	// a bespoke landing layout and isn't paginated, so /{locale}/page/N/ is not valid.
 	if (hasLocalePrefix && pageNum === 1) {
-		const [result, terms] = await Promise.all([
+		const loaded = await Promise.all([
 			getEmDashCollection("posts", {
 				orderBy: { published_at: "desc" },
 				limit: LOCALE_HOME_LIMIT,
 				locale,
 			}),
 			getTaxonomyTerms("category", { locale }),
-		]);
+		]).catch((error) => {
+			console.error("[home] query failed", error);
+			return null;
+		});
+		if (!loaded || isQueryFailure(loaded[0].error)) return unavailableResponse(locale);
+		const [result, terms] = loaded;
 		if (Astro.cache?.enabled) Astro.cache.set(result.cacheHint);
 		homePosts = result.entries;
 		homeCategories = (terms || [])
@@ -174,18 +191,27 @@ if (segments.length === 0) {
 		return Astro.redirect(taxonomyPath(taxonomyView, term.locale, term.slug), 301);
 	}
 	if (term) {
-		const result = await getEmDashCollection("posts", {
-			where: { [taxonomyView]: term.slug },
-			orderBy: { published_at: "desc" },
-			locale,
+		// Count, then fetch only this page: loading the whole category to slice ten posts
+		// out of it read thousands of rows with full bodies on every archive view.
+		const count = await countTermPosts(taxonomyView, term.slug, locale).catch((error) => {
+			console.error("[archive] count failed", error);
+			return null;
 		});
-		if (Astro.cache?.enabled) Astro.cache.set(result.cacheHint);
-		const allTermPosts = result.entries;
-		termPostCount = allTermPosts.length;
+		if (count === null) return unavailableResponse(locale);
+		termPostCount = count;
 		termTotalPages = Math.max(1, Math.ceil(termPostCount / CATEGORY_PAGE_SIZE));
 		// Out-of-range archive page → 404 (an empty archive still has a valid page 1).
 		if (pageNum > termTotalPages) return Astro.rewrite("/404");
-		termPosts = allTermPosts.slice((pageNum - 1) * CATEGORY_PAGE_SIZE, pageNum * CATEGORY_PAGE_SIZE);
+		const result = await getEmDashCollection("posts", {
+			where: { [taxonomyView]: term.slug },
+			orderBy: { published_at: "desc" },
+			limit: CATEGORY_PAGE_SIZE,
+			offset: (pageNum - 1) * CATEGORY_PAGE_SIZE,
+			locale,
+		});
+		if (isQueryFailure(result.error)) return unavailableResponse(locale);
+		if (Astro.cache?.enabled) Astro.cache.set(result.cacheHint);
+		termPosts = result.entries;
 		// Restore the per-card tag chips the standalone archive routes rendered:
 		// one batched query rather than getEntryTerms() per post.
 		const tags = await getTermsForEntries(
@@ -203,9 +229,18 @@ if (segments.length === 0) {
 	}
 } else if (first && segments.length === 1 && pageNum === 1) {
 	// Posts and pages are single URLs, never paginated: /{slug}/page/N/ is not valid.
-	slug = first;
-	const postResult = await getEmDashEntry("posts", slug, { locale });
+	// A handful of migrated slugs are stored percent-encoded; try the stored form second.
+	const candidates = slugCandidates(first);
+	const findEntry = async (collection: "posts" | "pages") => {
+		let result = await getEmDashEntry(collection, candidates[0]!, { locale });
+		if (!result.entry && !isQueryFailure(result.error) && candidates[1]) {
+			result = await getEmDashEntry(collection, candidates[1], { locale });
+		}
+		return result;
+	};
+	const postResult = await findEntry("posts");
 	post = postResult.entry;
+	slug = post?.data.slug || first;
 	if (post) {
 		if (Astro.cache?.enabled) Astro.cache.set(postResult.cacheHint);
 		view = "post";
@@ -229,11 +264,15 @@ if (segments.length === 0) {
 			relatedPosts = related.entries.filter((entry: any) => entry.data.id !== post.data.id).slice(0, RELATED_LIMIT);
 		}
 	} else {
-		const pageResult = await getEmDashEntry("pages", slug, { locale });
+		const pageResult = await findEntry("pages");
 		page = pageResult.entry;
+		slug = page?.data.slug || first;
 		if (page) {
 			if (Astro.cache?.enabled) Astro.cache.set(pageResult.cacheHint);
 			view = "page";
+		} else if (isQueryFailure(postResult.error) || isQueryFailure(pageResult.error)) {
+			// Unknown, not missing: only a query that ran may answer 404.
+			return unavailableResponse(locale);
 		}
 	}
 }
@@ -248,6 +287,10 @@ const canonical = `${Astro.url.origin}${contentPath(locale, resolvedSlug)}`;
 const currentPost = post;
 const currentPage = page;
 const currentTerm = term;
+const archiveCopy = ARCHIVE_COPY[locale] ?? ARCHIVE_COPY.tr!;
+const [archiveTitle, archiveDescription] = (view === "tag" ? archiveCopy.tag : archiveCopy.category).map((text) =>
+	text.replace("{label}", () => currentTerm?.label ?? ""),
+);
 const pageTitle =
 	view === "post"
 		? currentPost.data.title
@@ -255,11 +298,9 @@ const pageTitle =
 			? currentPage.data.title
 			: view === "home"
 				? (HOME_COPY[locale]?.heading ?? siteTitle)
-				: view === "tag"
-					? `Posts tagged "${currentTerm.label}"`
-					: `${currentTerm.label} posts`;
+				: archiveTitle;
 // Rank Math appends " – Page N" to paginated archive titles.
-const pagedTitle = pageNum > 1 ? `${pageTitle} – Page ${pageNum}` : pageTitle;
+const pagedTitle = pageNum > 1 ? `${pageTitle} – ${archiveCopy.page.replace("{n}", String(pageNum))}` : pageTitle;
 // Self-referential canonical for the current archive page (§6.1). Page 1 keeps the
 // bare /category/{slug}/ form; deeper pages append /page/N/.
 const categoryPagePath = (n: number) =>
@@ -288,7 +329,8 @@ const absoluteOg = (path: string | null | undefined) =>
 // Body HTML is stored verbatim; rewrite the source host to the current origin so
 // in-body image/link URLs resolve here (pre-cutover) and stay identical at cutover
 // (origin === roadtostudy.com then). Media loads via the /wp-content/uploads/ route.
-const bodyHtml = (html: string | null | undefined) => rewriteSourceHost(html, Astro.url.origin);
+const bodyHtml = (html: string | null | undefined) =>
+	repairBodyLinks(rewriteSourceHost(html, Astro.url.origin), Astro.url.origin);
 // Original WP dates (§9) may arrive as ISO strings or Date objects.
 const toIsoDate = (v: unknown): string | null => {
 	if (!v) return null;
@@ -320,12 +362,12 @@ const postUpdatedDisplay =
 		: null;
 const alternates =
 	view === "post"
-		? await contentAlternates("posts", currentPost.data.id, Astro.url.origin, {
+		? await contentAlternates("posts", currentPost.data, Astro.url.origin, {
 				locale,
 				slug: resolvedSlug,
 			})
 		: view === "page"
-			? await contentAlternates("pages", currentPage.data.id, Astro.url.origin, {
+			? await contentAlternates("pages", currentPage.data, Astro.url.origin, {
 					locale,
 					slug: resolvedSlug,
 				})
@@ -361,7 +403,7 @@ const alternates =
 			<article class="wp-content article">
 				{currentPost.data.featured_image && (
 					<div class="wp-hero">
-						<Image image={currentPost.data.featured_image} />
+						<Image image={currentPost.data.featured_image} priority />
 					</div>
 				)}
 				<header class="wp-header">
@@ -451,11 +493,7 @@ const alternates =
 	(view === "category" || view === "tag") && (
 		<Base
 			title={pagedTitle}
-			description={
-				view === "tag"
-					? `All posts tagged with ${currentTerm.label}`
-					: `All posts in ${currentTerm.label}`
-			}
+			description={archiveDescription}
 			canonical={view === "category" ? categoryPagePath(pageNum) : undefined}
 			manualCanonical={view === "category"}
 			lang={locale}

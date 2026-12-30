@@ -3,6 +3,7 @@ import { getEmDashCollection, getSiteSettings, getTaxonomyTerms } from "emdash";
 
 import { categoryPath, contentPath } from "../utils/content-url";
 import { resolveBlogSiteIdentity } from "../utils/site-identity";
+import { isQueryFailure, unavailableResponse } from "../lib/unavailable";
 
 export const prerender = false;
 
@@ -30,7 +31,7 @@ export const GET: APIRoute = async ({ url }) => {
 	const origin = url.origin;
 	const { siteTitle, siteTagline } = resolveBlogSiteIdentity(await getSiteSettings());
 
-	const [{ entries: posts }, categoryGroups] = await Promise.all([
+	const [{ entries: posts, error }, categoryGroups] = await Promise.all([
 		getEmDashCollection("posts", {
 			orderBy: { published_at: "desc" },
 			limit: 60,
@@ -42,6 +43,7 @@ export const GET: APIRoute = async ({ url }) => {
 			})),
 		),
 	]);
+	if (isQueryFailure(error)) return unavailableResponse("en");
 
 	const localeLines = LOCALES.map(
 		(locale) => `- ${LOCALE_LABELS[locale]}: ${absoluteUrl(origin, localeHomePath(locale))}`,

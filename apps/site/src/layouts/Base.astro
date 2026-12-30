@@ -1,5 +1,5 @@
 ---
-import { getMenu, getEmDashCollection, getSiteSettings } from "emdash";
+import { getMenu, getSiteSettings } from "emdash";
 import {
 	WidgetArea,
 	EmDashHead,
@@ -12,6 +12,8 @@ import { Font } from "astro:assets";
 import { contentPath } from "../utils/content-url";
 import { resolveBlogSiteIdentity } from "../utils/site-identity";
 import { rewriteSourceHost } from "../utils/source-host";
+import { homePath, langPath, toLocale } from "../utils/locales";
+import { getFooterPages } from "../lib/light-queries";
 import "../styles/theme.css";
 
 interface Props {
@@ -114,8 +116,10 @@ const menu = await getMenu("primary");
 // just shows RSS, avoiding duplication with the "Navigate" column above.
 const socialMenu = await getMenu("social");
 
-// Fetch pages for footer
-const { entries: pages } = await getEmDashCollection("pages");
+// Chrome links stay in the page's own language.
+const chromeLocale = toLocale(lang);
+const homeHref = homePath(chromeLocale);
+const footerPages = await getFooterPages(chromeLocale);
 
 // Build public page context for plugin contributions
 // SEO data is passed here and rendered securely by EmDashHead
@@ -255,6 +259,9 @@ const languageLinks = alternates
 		<Font cssVariable="--font-mono" />
 		<title>{fullTitle}</title>
 		<EmDashHead page={pageCtx} />
+		<link rel="icon" href="/favicon.ico" sizes="32x32" />
+		<link rel="icon" type="image/png" href="/favicon-96x96.png" sizes="96x96" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 		<link rel="alternate" type="text/plain" title="llms.txt" href="/llms.txt" />
 		<link rel="author" type="text/plain" title="AI content policy" href="/ai.txt" />
 		{manualCanonical && canonical && <link rel="canonical" href={canonical} />}
@@ -322,7 +329,7 @@ const languageLinks = alternates
 		}
 		<header class="site-header">
 			<nav class="nav">
-				<a href="/" class="site-title">
+				<a href={homeHref} class="site-title">
 					{siteLogo
 						? <img src={siteLogo.url} alt={siteLogo.alt || siteTitle} class="site-logo-img" />
 						: siteTitle
@@ -388,7 +395,7 @@ const languageLinks = alternates
 			<div class="footer-inner">
 				<div class="footer-grid">
 					<div class="footer-brand">
-						<a href="/" class="footer-logo">
+						<a href={homeHref} class="footer-logo">
 							{siteLogo
 								? <img src={siteLogo.url} alt={siteLogo.alt || siteTitle} class="footer-logo-img" />
 								: siteTitle
@@ -399,13 +406,13 @@ const languageLinks = alternates
 					<div class="footer-nav">
 						<h4 class="footer-heading">{footerNavigateLabel}</h4>
 						<ul class="footer-links">
-							<li><a href="/">{footerHomeLabel}</a></li>
-							<li><a href="/posts">{footerPostsLabel}</a></li>
+							<li><a href={homeHref}>{footerHomeLabel}</a></li>
+							<li><a href={langPath("/posts", chromeLocale)}>{footerPostsLabel}</a></li>
 							{
-								pages.slice(0, 3).map((page) => (
+								footerPages.map((page) => (
 									<li>
-										<a href={contentPath((page.data as any).locale, page.data.slug || page.id)}>
-											{page.data.title}
+										<a href={contentPath(chromeLocale, page.slug)}>
+											{page.title}
 										</a>
 									</li>
 								))
@@ -432,7 +439,7 @@ const languageLinks = alternates
 									</li>
 								))
 							}
-							<li><a href="/rss.xml">{rssLabel}</a></li>
+							<li><a href={langPath("/rss.xml", chromeLocale)}>{rssLabel}</a></li>
 						</ul>
 					</div>
 					<div class="footer-widgets-section">

@@ -5,6 +5,7 @@ import PortalHome from "../components/PortalHome.astro";
 import { categoryPath } from "../utils/content-url";
 import { resolveBlogSiteIdentity } from "../utils/site-identity";
 import { DEFAULT_ROBOTS } from "../lib/seo";
+import { isQueryFailure, unavailableResponse } from "../lib/unavailable";
 
 // TR is the unprefixed default locale. The home is a guide portal: prominent search,
 // topic cards (real category taxonomy), and featured guides. Posts are filtered to
@@ -15,11 +16,18 @@ const HEADING = "Türkiye'de okumak için rehberin";
 const SUMMARY =
 	"Üniversite seçiminden bursa, vizeden öğrenci hayatına — uluslararası öğrenciler için güncel rehberler.";
 
-const [{ entries: posts, cacheHint }, terms, settings] = await Promise.all([
+// The posts query reports a failure through `error`; the other two throw. Either way the
+// home would be wrong (empty, or a bare 500), so both end in the same retryable 503.
+const loaded = await Promise.all([
 	getEmDashCollection("posts", { orderBy: { published_at: "desc" }, limit: 6, locale }),
 	getTaxonomyTerms("category", { locale }),
 	getSiteSettings(),
-]);
+]).catch((error) => {
+	console.error("[home] query failed", error);
+	return null;
+});
+if (!loaded || isQueryFailure(loaded[0].error)) return unavailableResponse(locale);
+const [{ entries: posts, cacheHint }, terms, settings] = loaded;
 
 if (Astro.cache?.enabled) Astro.cache.set(cacheHint);
 

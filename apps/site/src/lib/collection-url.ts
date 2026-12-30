@@ -1,6 +1,7 @@
 import { getDb } from "emdash/runtime";
 
 import { contentPath } from "../utils/content-url";
+import { slugCandidates } from "./request-path";
 
 // EmDash's LiveSearch links each result to /{collection}/{slug} (e.g. /posts/foo).
 // That is NOT this site's URL scheme — content lives at /{slug}/ (TR) or
@@ -17,7 +18,7 @@ export async function resolveCollectionSlugPath(collection: string, slug: string
 	const rows = await db
 		.selectFrom(table)
 		.select(["slug", "locale"])
-		.where("slug", "=", slug)
+		.where("slug", "in", slugCandidates(slug))
 		.where("deleted_at", "is", null)
 		.where("status", "=", "published")
 		.execute();

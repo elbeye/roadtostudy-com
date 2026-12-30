@@ -2,10 +2,9 @@
 //   /sitemap_index.xml -> /post-sitemap{n}.xml + /page-sitemap{n}.xml + /category-sitemap.xml
 // with 200 URLs per sub-sitemap (numbered from 1). We replicate that exact structure so
 // the URLs Google already indexed keep resolving (spec §6.6).
-import { getEmDashCollection, getTaxonomyTerms } from "emdash";
 import { getDb } from "emdash/runtime";
 
-import { contentPath, categoryPath } from "../utils/content-url";
+import { contentPath } from "../utils/content-url";
 import { escapeXml } from "../utils/xml";
 
 export const SITEMAP_PAGE_SIZE = 200;
@@ -73,22 +72,6 @@ export function xmlResponse(xml: string): Response {
 			"Cache-Control": "public, max-age=3600",
 		},
 	});
-}
-
-// Gather every published entry of a collection (cursor loop), newest first.
-export async function getAllPublished(collection: string): Promise<any[]> {
-	const all: any[] = [];
-	let cursor: string | undefined;
-	do {
-		const { entries, nextCursor } = await getEmDashCollection(collection, {
-			limit: 100,
-			cursor,
-			orderBy: { published_at: "desc" },
-		});
-		all.push(...entries);
-		cursor = nextCursor ?? undefined;
-	} while (cursor);
-	return all;
 }
 
 export function entryLastmod(entry: any): Date | null {
@@ -186,16 +169,3 @@ export function pageSlice<T>(items: T[], page: number): T[] {
 export function pageCount(total: number): number {
 	return Math.max(1, Math.ceil(total / SITEMAP_PAGE_SIZE));
 }
-
-// Rank Math's category sitemap lists only terms that actually have posts. Cheap
-// existence probe (limit 1) per term so empty categories stay out of the sitemap.
-export async function categoryHasPosts(slug: string, locale?: string | null): Promise<boolean> {
-	const { entries } = await getEmDashCollection("posts", {
-		where: { category: slug },
-		limit: 1,
-		locale: locale ?? undefined,
-	});
-	return entries.length > 0;
-}
-
-export { getTaxonomyTerms, categoryPath };

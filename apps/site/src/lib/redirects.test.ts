@@ -31,6 +31,8 @@ const LIVE_PATHS = [
 	"/category/burslar-ve-finansman/page/2/",
 	"/en/category/university-and-programs/page/2/",
 	"/tag/burs/page/2/",
+	// A post that shared its slug with a WordPress attachment and was redirected away.
+	"/en/landscape-architecture-programs-in-turkey-2/",
 ];
 
 test("no rule shadows a live route", () => {

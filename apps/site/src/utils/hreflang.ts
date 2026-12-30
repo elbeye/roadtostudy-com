@@ -1,32 +1,30 @@
-import { getTaxonomyTerms, getTranslations } from "emdash";
+import { getTaxonomyTerms } from "emdash";
 
+import { getPublishedTranslations } from "../lib/light-queries";
 import { contentPath, taxonomyPath } from "./content-url";
 
 type Alternate = { hreflang: string; href: string };
 type TranslationSummary = {
 	locale: string;
 	slug: string;
-	status?: string;
 };
 
 const LOCALE_ORDER = ["en", "tr", "fr", "id"];
 
 export async function contentAlternates(
 	collection: string,
-	id: string,
+	entry: { id: string; translationGroup?: string | null },
 	origin: string,
 	current: { locale: string; slug: string },
 ): Promise<Alternate[]> {
-	const result = await getTranslations(collection, id);
-	const published = (result.translations || [])
-		.filter((translation) => translation.status === "published" && !!translation.slug)
-		.map((translation) => ({
-			// Unprefixed default locale is TR (astro.config.mjs), so a record with no
-			// explicit locale is Turkish, not English.
-			locale: translation.locale || "tr",
-			slug: translation.slug || "",
-			status: translation.status,
-		}));
+	let published: TranslationSummary[];
+	try {
+		published = await getPublishedTranslations(collection, entry.id, entry.translationGroup);
+	} catch (error) {
+		// Without its siblings the page is still worth serving; it just emits no cluster.
+		console.error("[hreflang] translations query failed", error);
+		return [];
+	}
 
 	const translations = ensureCurrent(published, current);
 	if (dedupeLocales(translations).length < 2) return [];
@@ -131,7 +129,7 @@ function ensureCurrent(
 	if (translations.some((translation) => translation.locale === current.locale)) {
 		return translations;
 	}
-	return [...translations, { locale: current.locale, slug: current.slug, status: "published" }];
+	return [...translations, { locale: current.locale, slug: current.slug }];
 }
 
 function sortByLocale(translations: TranslationSummary[]) {

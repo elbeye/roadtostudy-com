@@ -4,15 +4,24 @@ import { getEmDashCollection, getSiteSettings } from "emdash";
 import { resolveBlogSiteIdentity } from "../utils/site-identity";
 import { contentPath } from "../utils/content-url";
 import { escapeXml } from "../utils/xml";
+import { langPath, toLocale } from "../utils/locales";
+import { isQueryFailure, unavailableResponse } from "../lib/unavailable";
 
 export const GET: APIRoute = async ({ site, url }) => {
 	const siteUrl = site?.toString() || url.origin;
 	const { siteTitle, siteTagline } = resolveBlogSiteIdentity(await getSiteSettings());
 
-	const { entries: posts } = await getEmDashCollection("posts", {
+	// Bare /rss.xml is the original feed of every language, so it names none; `?lang=en|fr|id`
+	// is the single-language feed the footer links to.
+	const locale = toLocale(url.searchParams.get("lang"));
+	const isFiltered = locale !== "tr";
+	const { entries: posts, error } = await getEmDashCollection("posts", {
 		orderBy: { published_at: "desc" },
 		limit: 20,
+		...(isFiltered ? { locale } : {}),
 	});
+	// An empty feed would be cached for an hour and read as "everything was deleted".
+	if (isQueryFailure(error)) return unavailableResponse(locale);
 
 	const items = posts
 		.map((post) => {
@@ -40,9 +49,8 @@ export const GET: APIRoute = async ({ site, url }) => {
     <title>${escapeXml(siteTitle)}</title>
     <description>${escapeXml(siteTagline)}</description>
     <link>${siteUrl}</link>
-    <atom:link href="${siteUrl}/rss.xml" rel="self" type="application/rss+xml"/>
-    <language>tr</language>
-    <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>
+    <atom:link href="${siteUrl.replace(/\/$/, "")}${langPath("/rss.xml", locale)}" rel="self" type="application/rss+xml"/>
+${isFiltered ? `    <language>${locale}</language>\n` : ""}    <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>
 ${items}
   </channel>
 </rss>`;

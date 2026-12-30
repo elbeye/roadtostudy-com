@@ -1,17 +1,27 @@
 ---
 import Base from "../layouts/Base.astro";
+import { homePath, localeFromPath } from "../utils/locales";
 
 // Return a real 404 status. Content routes render this page via `Astro.rewrite("/404")`,
 // which keeps the requested URL and adopts this route's status — so an unresolved path
 // answers a hard 404 at its own URL, not a 302 hop to /404 or a soft 200.
 Astro.response.status = 404;
+
+// Astro.url is /404 after the rewrite; originPathname still holds what was asked for.
+const locale = localeFromPath(Astro.originPathname);
+const COPY = {
+	tr: { title: "Sayfa bulunamadı", body: "Aradığınız sayfa bulunamadı.", home: "Ana sayfaya dön" },
+	en: { title: "Page not found", body: "The page you are looking for could not be found.", home: "Back to the home page" },
+	fr: { title: "Page introuvable", body: "La page que vous recherchez est introuvable.", home: "Retour à l'accueil" },
+	id: { title: "Halaman tidak ditemukan", body: "Halaman yang Anda cari tidak ditemukan.", home: "Kembali ke beranda" },
+}[locale];
 ---
 
-<Base title="Sayfa bulunamadı">
+<Base title={COPY.title} lang={locale}>
 	<div class="not-found">
 		<h1>404</h1>
-		<p>Aradığınız sayfa bulunamadı.</p>
-		<a href="/">Ana sayfaya dön</a>
+		<p>{COPY.body}</p>
+		<a href={homePath(locale)}>{COPY.home}</a>
 	</div>
 </Base>
 

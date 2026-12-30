@@ -5,15 +5,24 @@ import { search } from "emdash";
 import Base from "../layouts/Base.astro";
 import { contentPath } from "../utils/content-url";
 import { NOINDEX_ROBOTS } from "../lib/seo";
+import { toLocale } from "../utils/locales";
 
 const query = Astro.url.searchParams.get("q")?.trim() || "";
+// Without `lang` the page keeps its original behaviour: TR chrome, results in any language.
+const locale = toLocale(Astro.url.searchParams.get("lang"));
+const COPY = {
+	tr: { title: "Ara", description: "Yazılarda ara", placeholder: "Yazılarda ara...", none: '"{q}" için sonuç bulunamadı', found: '"{q}" için {n} sonuç', untitled: "Başlıksız", hint: "Aramak için bir terim girin." },
+	en: { title: "Search", description: "Search our guides", placeholder: "Search our guides...", none: 'No results for "{q}"', found: '{n} results for "{q}"', untitled: "Untitled", hint: "Enter a term to search." },
+	fr: { title: "Rechercher", description: "Rechercher dans nos guides", placeholder: "Rechercher dans nos guides...", none: "Aucun résultat pour « {q} »", found: "{n} résultats pour « {q} »", untitled: "Sans titre", hint: "Saisissez un terme à rechercher." },
+	id: { title: "Cari", description: "Cari panduan kami", placeholder: "Cari panduan kami...", none: 'Tidak ada hasil untuk "{q}"', found: '{n} hasil untuk "{q}"', untitled: "Tanpa judul", hint: "Masukkan kata kunci untuk mencari." },
+}[locale];
 
 // Use the FTS-backed search() API instead of loading every post and
 // filtering in JS. FTS scales as the post count grows, returns ranked
 // results, and handles tokenization/stemming. Templates that grep all
 // post bodies in JS quickly become unusable past a few hundred posts.
 const { items: results } = query
-	? await search(query, { collections: ["posts"], limit: 30 })
+	? await search(query, { collections: ["posts"], limit: 30, ...(locale === "tr" ? {} : { locale }) })
 	: { items: [] };
 ---
 
@@ -25,31 +34,33 @@ const { items: results } = query
   noindex would never be read.
 */}
 <Base
-	title={query ? `Ara: ${query}` : "Ara"}
-	description="Yazılarda ara"
+	title={query ? `${COPY.title}: ${query}` : COPY.title}
+	description={COPY.description}
+	lang={locale}
 	robots={NOINDEX_ROBOTS}
 >
 	<section class="search-page">
-		<h1 class="search-title">Ara</h1>
+		<h1 class="search-title">{COPY.title}</h1>
 
 		<form method="get" action="/search" class="search-form">
 			<input
 				type="search"
 				name="q"
 				value={query}
-				placeholder="Yazılarda ara..."
+				placeholder={COPY.placeholder}
 				class="search-input"
 				autofocus
 			/>
-			<button type="submit" class="search-button">Ara</button>
+			{locale !== "tr" && <input type="hidden" name="lang" value={locale} />}
+			<button type="submit" class="search-button">{COPY.title}</button>
 		</form>
 
 		{
 			query && (
 				<p class="search-summary">
-					{results.length === 0
-						? `"${query}" için sonuç bulunamadı`
-						: `"${query}" için ${results.length} sonuç`}
+					{(results.length === 0 ? COPY.none : COPY.found)
+						.replace("{n}", String(results.length))
+						.replace("{q}", () => query)}
 				</p>
 			)
 		}
@@ -64,7 +75,7 @@ const { items: results } = query
 								class="result-link"
 							>
 								<h2 class="result-title">
-									{result.title ?? "Başlıksız"}
+									{result.title ?? COPY.untitled}
 								</h2>
 								{result.snippet && (
 									<p class="result-snippet" set:html={result.snippet} />
@@ -76,7 +87,7 @@ const { items: results } = query
 			)
 		}
 
-		{!query && <p class="search-hint">Aramak için bir terim girin.</p>}
+		{!query && <p class="search-hint">{COPY.hint}</p>}
 	</section>
 </Base>
 
